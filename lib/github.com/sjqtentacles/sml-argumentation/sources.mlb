@@ -1,0 +1,12 @@
+(* Source files for the sml-argumentation library, in dependency order.
+
+   sml-sat is loaded first so that `structure Sat` (the DPLL solver and CNF
+   type) is in scope for argumentation.sml — the SAT-encoding engine delegates
+   extension enumeration to it. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+../sml-sat/sources.mlb
+
+argumentation.sig
+argumentation.sml
