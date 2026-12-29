@@ -7,8 +7,8 @@ complete, preferred, and stable extensions of an argumentation framework,
 computed by **two independent engines that must agree** —
 
 - a direct **labelling / fixpoint** engine, and
-- a **SAT-encoding** engine that encodes conflict-freeness as CNF and
-  enumerates every model with a blocking-clause loop over the vendored
+- a **SAT-encoding** engine that encodes complete and stable extensions as CNF
+  and enumerates every model with a blocking-clause loop over the vendored
   [`sml-sat`](https://github.com/sjqtentacles/sml-sat) DPLL solver.
 
 The combined `extensions` entry point runs both engines and raises `Disagree`
@@ -101,7 +101,9 @@ end
 
 `credulous`/`skeptical` are computed over the cross-checked `extensions`. When
 a semantics admits **no** extensions (e.g. `stable` on an odd cycle),
-`skeptical` is **vacuously true** and `credulous` is false.
+`skeptical` is **vacuously true** and `credulous` is false. `credulous`,
+`skeptical` and `defends` raise `Arg name` when `name` is not an argument of the
+framework.
 
 ## Example
 
@@ -186,14 +188,14 @@ lib/github.com/sjqtentacles/
 examples/
   demo.sml      defense chain + mutual attack: extensions and acceptance
 test/
-  harness.sml / test.sml                     121 reference checks
+  harness.sml / test.sml                     145 reference checks
   entry.sml / main.sml
 tools/polybuild                              Poly/ML build wrapper
 ```
 
 ## Tests
 
-121 deterministic checks across 10 sections:
+145 deterministic checks across 13 sections:
 
 - **Helpers**: `attackedBy`, `attackersOf`, `conflictFree`, `defends`,
   `characteristic`, `admissible` on small frameworks.
@@ -213,6 +215,10 @@ tools/polybuild                              Poly/ML build wrapper
   frameworks and all four semantics.
 - **Acceptance**: credulous / skeptical queries, including the vacuous-truth
   case where a semantics has no extensions.
+- **Unknown argument names**: `credulous`, `skeptical` and `defends` raise `Arg`.
+- **Hand-built records**: an `af` written without `mkAF` gives the same answers.
+- **CNF encodings**: both engines agree on every framework with 2 or 3
+  arguments, and `Sat` handles 16 isolated arguments.
 
 Run `make all-tests` to verify identical output under both compilers.
 

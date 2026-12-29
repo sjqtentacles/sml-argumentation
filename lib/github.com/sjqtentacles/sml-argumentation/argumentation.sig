@@ -5,9 +5,8 @@
 
      - a direct labelling / fixpoint engine, and
      - a SAT-encoding engine that delegates enumeration to the vendored
-       sml-sat DPLL solver (admissibility / completeness / stability are
-       encoded as CNF, and all models are enumerated with a blocking-clause
-       loop).
+       sml-sat DPLL solver (completeness and stability are encoded as CNF,
+       and all models are enumerated with a blocking-clause loop).
 
    An abstract argumentation framework is a directed graph: a set of arguments
    and an attack relation.  An argument `a` attacks `b` when `(a,b)` is in the
@@ -29,11 +28,12 @@ signature ARGUMENTATION =
 sig
   (* An AF: a list of argument names and a list of (attacker, target) pairs.
      Argument names are arbitrary strings; attacks referencing unknown args
-     are ignored. *)
+     are ignored, also in a record built without `mkAF`. *)
   type af = { args : string list, attacks : (string * string) list }
 
   datatype label = In | Out | Undec
 
+  (* the queried argument is not in the framework *)
   exception Arg of string
 
   (* normalise: sort + dedup args, drop dangling attacks *)
@@ -46,7 +46,8 @@ sig
 
   (* S is conflict-free: no member attacks another member *)
   val conflictFree : af -> string list -> bool
-  (* S defends a: every attacker of a is attacked by S *)
+  (* S defends a: every attacker of a is attacked by S.  Raises Arg a if a is
+     not an argument. *)
   val defends : af -> string list -> string -> bool
   (* the characteristic function F(S) = { a | S defends a } *)
   val characteristic : af -> string list -> string list
@@ -82,7 +83,7 @@ sig
   (* the (unique) grounded extension *)
   val grounded : af -> string list
 
-  (* acceptance under a semantics *)
+  (* acceptance under a semantics.  Both raise Arg a if a is not an argument. *)
   val credulous : semantics -> af -> string -> bool   (* in SOME extension *)
   val skeptical : semantics -> af -> string -> bool   (* in EVERY extension *)
 end

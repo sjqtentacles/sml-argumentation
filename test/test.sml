@@ -237,6 +237,73 @@ struct
               (false, Argumentation.credulous Argumentation.Stable afCycle3 "a")
   )
 
+  (* ------------------------------------------------------------------ 11. unknown arguments *)
+  fun raisesArg name f =
+    (ignore (f ()); false) handle Argumentation.Arg a => a = name | _ => false
+
+  fun testUnknown () =
+  ( section "Unknown argument names raise Arg"
+  ; check "skeptical, no extensions"
+      (raisesArg "zzz" (fn () => Argumentation.skeptical Argumentation.Stable afCycle3 "zzz"))
+  ; check "credulous"
+      (raisesArg "zzz" (fn () => Argumentation.credulous Argumentation.Preferred afMutual "zzz"))
+  ; check "defends"
+      (raisesArg "zzz" (fn () => Argumentation.defends afChain ["a"] "zzz"))
+  )
+
+  (* ------------------------------------------------------------------ 12. records built without mkAF *)
+  fun testRaw () =
+    let
+      val raw = { args = ["b","a","b"], attacks = [("x","a"),("a","b"),("b","y")] }
+      val made = A (#args raw) (#attacks raw)
+    in
+      section "Hand-built records behave like mkAF"
+    ; checkStringList "grounded ignores a dangling attacker"
+        (["a"], Argumentation.grounded { args = ["a"], attacks = [("x","a")] })
+    ; checkStringList "grounded" (["a"], Argumentation.grounded raw)
+    ; List.app (fn sem =>
+        checkEq ("extensions " ^ semName sem)
+          (Argumentation.extensions sem made, Argumentation.extensions sem raw))
+        [Argumentation.Grounded, Argumentation.Complete,
+         Argumentation.Preferred, Argumentation.Stable]
+    ; checkBool "defends" (true, Argumentation.defends raw [] "a")
+    ; checkBool "admissible" (true, Argumentation.admissible raw ["a"])
+    ; checkStringList "characteristic" (["a"], Argumentation.characteristic raw [])
+    ; checkStringList "attackersOf" ([], Argumentation.attackersOf raw ["a"])
+    ; checkStringList "attackedBy" ([], Argumentation.attackedBy raw ["b"])
+    end
+
+  (* ------------------------------------------------------------------ 13. the CNF encodings *)
+  (* the framework on `names` whose attack matrix is the binary digits of k *)
+  fun fromBits names k =
+    let
+      val pairs = List.concat (List.map (fn a => List.map (fn b => (a, b)) names) names)
+      fun pick ([], _) = []
+        | pick (p :: ps, k) =
+            if k mod 2 = 1 then p :: pick (ps, k div 2) else pick (ps, k div 2)
+    in A names (pick (pairs, k)) end
+
+  fun testEncodings () =
+    let
+      fun agree sem af = labelSem sem af = satSem sem af
+      fun sweep names count sem =
+        List.all (fn k => agree sem (fromBits names k)) (List.tabulate (count, fn k => k))
+      fun both sem =
+        ( check ("Label=Sat on all 2-argument frameworks/" ^ semName sem)
+            (sweep ["a","b"] 16 sem)
+        ; check ("Label=Sat on all 3-argument frameworks/" ^ semName sem)
+            (sweep ["a","b","c"] 512 sem) )
+      (* Filtering the conflict-free sets would have to visit all 2^16 here. *)
+      val names = List.tabulate (16, fn i => "a" ^ StringCvt.padLeft #"0" 2 (Int.toString i))
+      val isolated = A names []
+    in
+      section "CNF encodings of complete and stable"
+    ; List.app both [Argumentation.Grounded, Argumentation.Complete,
+                     Argumentation.Preferred, Argumentation.Stable]
+    ; checkSet "Sat.complete, 16 isolated arguments" ([names], Argumentation.Sat.complete isolated)
+    ; checkSet "Sat.stable, 16 isolated arguments" ([names], Argumentation.Sat.stable isolated)
+    end
+
   (* ------------------------------------------------------------------ main runner *)
   fun runAll () =
   ( testHelpers ()
@@ -249,6 +316,9 @@ struct
   ; testGroundedAgree ()
   ; testAgreement ()
   ; testAcceptance ()
+  ; testUnknown ()
+  ; testRaw ()
+  ; testEncodings ()
   ; Harness.run ()
   )
 
