@@ -124,11 +124,21 @@ struct
          `Int.fromString` raises `Overflow` past 2^31 on MLton (32-bit int)
          but not on Poly/ML (63-bit int); routing through `IntInf` and
          rejecting out-of-range values keeps the parser total and identical
-         on both compilers. *)
+         on both compilers.  -2^31 is rejected too: its variable, 2^31, is not
+         a 32-bit `int`, so `abs` of it would overflow on MLton.
+         `IntInf.fromString` stops at the first non-digit and also accepts `+`,
+         so the token's shape is checked first. A `~` sign is let through:
+         earlier versions of `toDimacs` wrote it. *)
+      fun isIntTok t =
+        let
+          val digits =
+            if String.isPrefix "-" t orelse String.isPrefix "~" t
+            then String.extract (t, 1, NONE) else t
+        in digits <> "" andalso List.all Char.isDigit (String.explode digits) end
       fun parseInt t =
-        case IntInf.fromString t of
+        case (if isIntTok t then IntInf.fromString t else NONE) of
           SOME n =>
-            if n >= ~2147483648 andalso n <= 2147483647
+            if n >= ~2147483647 andalso n <= 2147483647
             then IntInf.toInt n
             else raise Dimacs ("integer literal out of range: " ^ t)
         | NONE => raise Dimacs ("not an integer literal: " ^ t)
@@ -142,6 +152,9 @@ struct
 
   fun toDimacs cnf =
     let
+      (* DIMACS writes negatives with `-`; `Int.toString` uses SML's `~`. *)
+      fun litStr l =
+        String.map (fn c => if c = #"~" then #"-" else c) (Int.toString l)
       val n = numVars cnf
       val c = List.length cnf
       val header = "p cnf " ^ Int.toString n ^ " " ^ Int.toString c ^ "\n"
@@ -149,7 +162,7 @@ struct
         String.concat
           (List.map
              (fn cl =>
-                String.concatWith " " (List.map Int.toString cl) ^ " 0\n")
+                String.concatWith " " (List.map litStr cl) ^ " 0\n")
              cnf)
     in header ^ body end
 end
