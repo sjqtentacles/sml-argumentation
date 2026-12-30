@@ -41,9 +41,11 @@ sig
   (* Parse DIMACS CNF text.  `c ...` comment lines and the `p cnf V C` header
      are ignored; clauses are whitespace-separated literals terminated by 0 and
      may span lines; an optional trailing `%` stops parsing.  Raises `Dimacs`
-     on a non-integer token or a literal outside the fixed 32-bit `int` range
-     (so parsing behaves identically under MLton and Poly/ML, never raising
-     `Overflow`). *)
+     on a token that is not an optional `-` followed by decimal digits, or a
+     literal outside -(2^31-1) .. 2^31-1, the range where both the literal and
+     its variable fit a 32-bit `int` (so parsing behaves identically under MLton
+     and Poly/ML, never raising `Overflow`).  `~` is also read as a minus sign,
+     because earlier versions of `toDimacs` wrote it. *)
   val parseDimacs : string -> cnf
 
   (* Render a CNF back to DIMACS text (with a `p cnf V C` header). *)

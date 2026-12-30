@@ -7,10 +7,10 @@
        other semantics enumerate subsets of the (small) argument set and keep
        those satisfying the relevant predicate.
 
-     - structure Sat : a SAT-encoding engine.  Conflict-freeness is encoded as
-       CNF and every conflict-free set is enumerated with a blocking-clause
-       loop over the vendored sml-sat DPLL solver; the resulting sets are then
-       filtered by the same Dung predicates.
+     - structure Sat : a SAT-encoding engine.  Complete and stable extensions
+       are encoded as CNF, one variable per argument, and every model is
+       enumerated with a blocking-clause loop over the vendored sml-sat DPLL
+       solver.  None of the predicates used by Label appear here.
 
    The two engines compute over disjoint paths and must agree; `extensions`
    runs both and raises `Disagree` on any mismatch.
@@ -82,6 +82,13 @@ struct
                     (fn (a,b) => memStr (a, sargs) andalso memStr (b, sargs))
                     attacks
     in { args = sargs, attacks = keep } end
+
+  (* `af` is a plain record, so a caller can build one without `mkAF`.  Every
+     exported function normalises its argument first; the internal ones below
+     assume that has been done. *)
+  fun norm ({args, attacks} : af) = mkAF args attacks
+
+  fun checkArg ({args, ...} : af) a = if memStr (a, args) then () else raise Arg a
 
   (* arguments attacked BY some member of S *)
   fun attackedBy ({attacks, ...} : af) s =
@@ -166,54 +173,78 @@ struct
   (* ================================================================== engine A: labelling / fixpoint *)
   structure Label =
   struct
-    fun grounded af = normStrs (groundedFix af)
+    fun grounded af = normStrs (groundedFix (norm af))
 
-    fun complete (af as {args, ...} : af) =
-      normSet (List.filter (fn s => isComplete af s) (powerset args))
+    fun complete af0 =
+      let val af as {args, ...} = norm af0
+      in normSet (List.filter (fn s => isComplete af s) (powerset args)) end
 
     fun preferred af = normSet (maximal (complete af))
 
-    fun stable (af as {args, ...} : af) =
-      normSet (List.filter (fn s => isStable af s) (powerset args))
+    fun stable af0 =
+      let val af as {args, ...} = norm af0
+      in normSet (List.filter (fn s => isStable af s) (powerset args)) end
   end
 
   (* ================================================================== engine B: SAT encoding *)
   structure Sat =
   struct
-    (* Enumerate every conflict-free set via the vendored DPLL solver.
-
-       Arguments are indexed 1..n in canonical (sorted) order.  Conflict-
-       freeness is the CNF:  for each attack (a,b) with a<>b a clause
-       (~a | ~b); a self-attack (a,a) the unit clause (~a).  All models are
-       enumerated with a blocking-clause loop; each model is decoded to the
-       set of In arguments.
-
-       The solver reports a complete model over 1..numVars and leaves any
-       never-occurring variable free (reported true).  A never-occurring
-       index is an isolated, unattacked argument, which is In in every
-       complete / preferred / grounded / stable extension, so forcing it In
-       here is sound for all the semantics we then filter for. *)
-    fun conflictFreeSets (af as {args, attacks} : af) =
+    (* Arguments are indexed 1..n in canonical (sorted) order; variable i means
+       "argument i is In".  `attackers i` lists the indices attacking i. *)
+    fun index ({args, attacks} : af) =
       let
         val n = List.length args
-        val idxOf =
-          let val tagged = ListPair.zip (args, List.tabulate (n, fn i => i + 1))
-          in fn a => case List.find (fn (x,_) => x = a) tagged of
-                         SOME (_, i) => i | NONE => 0
+        val tagged = ListPair.zip (args, List.tabulate (n, fn i => i + 1))
+        fun idxOf a =
+          case List.find (fn (x,_) => x = a) tagged of
+              SOME (_, i) => i
+            | NONE        => raise Arg a
+        val pairs = List.map (fn (a,b) => (idxOf a, idxOf b)) attacks
+        val table =
+          Vector.tabulate (n, fn k =>
+            List.mapPartial (fn (a,b) => if b = k + 1 then SOME a else NONE) pairs)
+      in
+        { n = n, pairs = pairs
+        , attackers = fn i => Vector.sub (table, i - 1)
+        , indices = List.tabulate (n, fn i => i + 1) }
+      end
+
+    (* for each attack (a,b) the clause (~a | ~b); a self-attack is just ~a *)
+    fun conflictFreeCnf pairs : DpllSat.cnf =
+      List.map (fn (a,b) => if a = b then [~a] else [~a, ~b]) pairs
+
+    (* Complete: S is conflict-free and contains exactly the arguments it
+       defends.  Auxiliary variable d(b) = n + b means "b is attacked by S":
+           d(b) <-> OR of the attackers of b
+           a    <-> AND of d(b) over the attackers b of a *)
+    fun completeCnf af =
+      let
+        val { n, pairs, attackers, indices } = index af
+        fun d b = n + b
+        fun clauses a =
+          let val bs = attackers a
+          in
+            (~(d a) :: bs)
+            :: List.map (fn b => [~b, d a]) bs
+            @ (a :: List.map (fn b => ~(d b)) bs)
+              :: List.map (fn b => [~a, d b]) bs
           end
+      in conflictFreeCnf pairs @ List.concat (List.map clauses indices) end
+
+    (* Stable: S is conflict-free and every argument is in S or attacked by it *)
+    fun stableCnf af =
+      let val { pairs, attackers, indices, ... } = index af
+      in conflictFreeCnf pairs @ List.map (fn a => a :: attackers a) indices end
+
+    (* Enumerate the models of `cnf`, each decoded to its set of In arguments.
+       Every argument variable occurs in both encodings, and models are blocked
+       on the argument variables only, so each set is found exactly once. *)
+    fun models (args, cnf) =
+      let
+        val n = List.length args
         val nameOf =
           let val arr = Vector.fromList args
           in fn i => Vector.sub (arr, i - 1) end
-
-        val baseCnf : DpllSat.cnf =
-          List.mapPartial
-            (fn (a,b) =>
-               let val ia = idxOf a and ib = idxOf b in
-                 if ia = 0 orelse ib = 0 then NONE
-                 else if ia = ib then SOME [~ia]            (* self-attack *)
-                 else SOME [~ia, ~ib]                       (* (a,b): ~a | ~b *)
-               end)
-            attacks
 
         (* read a (possibly partial) model as a full assignment over 1..n;
            absent => free => true *)
@@ -244,20 +275,18 @@ struct
                   else loop (block model :: cnf, ext :: acc)
                 end
       in
-        normSet (loop (baseCnf, []))
+        normSet (loop (cnf, []))
       end
 
-    fun completes af =
-      normSet (List.filter (fn s => isComplete af s) (conflictFreeSets af))
+    fun complete af0 =
+      let val af = norm af0 in models (#args af, completeCnf af) end
 
-    fun grounded af = normStrs (leastComplete (completes af))
+    fun grounded af = normStrs (leastComplete (complete af))
 
-    fun complete af = completes af
+    fun preferred af = normSet (maximal (complete af))
 
-    fun preferred af = normSet (maximal (completes af))
-
-    fun stable af =
-      normSet (List.filter (fn s => isStable af s) (conflictFreeSets af))
+    fun stable af0 =
+      let val af = norm af0 in models (#args af, stableCnf af) end
   end
 
   (* ================================================================== combined / cross-checked *)
@@ -296,11 +325,26 @@ struct
       else raise Disagree "engines disagree on grounded extension"
     end
 
-  fun credulous sem af a =
-    let val exts = extensions sem af
+  fun credulous sem af0 a =
+    let val af = norm af0
+        val () = checkArg af a
+        val exts = extensions sem af
     in List.exists (fn s => memStr (a, s)) exts end
 
-  fun skeptical sem af a =
-    let val exts = extensions sem af
+  fun skeptical sem af0 a =
+    let val af = norm af0
+        val () = checkArg af a
+        val exts = extensions sem af
     in List.all (fn s => memStr (a, s)) exts end
+
+  (* ------------------------------------------------------------------ exported predicates: normalise first *)
+
+  val attackedBy     = fn af => attackedBy (norm af)
+  val attackersOf    = fn af => attackersOf (norm af)
+  val conflictFree   = fn af => conflictFree (norm af)
+  val characteristic = fn af => characteristic (norm af)
+  val admissible     = fn af => admissible (norm af)
+  val defends        = fn af0 => fn s => fn a =>
+    let val af = norm af0
+    in checkArg af a; defends af s a end
 end
